@@ -7,7 +7,11 @@
       "Bash(timeout 5 /tmp/defensaIND_test.exe)",
       "Bash(echo \"EXIT CODE: $?\")",
       "Read(//tmp/**)",
-      "Bash(printf \"1\\\\nx\\\\n8\\\\n\" | timeout 5 /tmp/defensaIND_test.exe > /tmp/out2.txt 2>&1; echo \"EXIT CODE: $?\"; tail -10 /tmp/out2.txt)"
+      "Bash(printf \"1\\\\nx\\\\n8\\\\n\" | timeout 5 /tmp/defensaIND_test.exe > /tmp/out2.txt 2>&1; echo \"EXIT CODE: $?\"; tail -10 /tmp/out2.txt)",
+      "Bash(g++ -std=c++17 -Wall -o PROYECTO_test.exe PROYECTO.cpp)",
+      "Bash(timeout 20 ./PROYECTO_test.exe)",
+      "Bash(echo \"EXIT:$?\")",
+      "Bash(g++ -std=c++17 -Wall -fsyntax-only PROYECTO.cpp)"
     ],
     "additionalDirectories": [
       "\\tmp"
