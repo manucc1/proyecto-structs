@@ -239,10 +239,8 @@ void asignar_clase(Operativo*&Nuevo_operativo){//Permite Asignar la clase de un 
     cout<<"-HP base:60"<<endl;
     cout<<"-Arma base: Danno 10"<<endl;
     cout<<"Inventario Inicial: Nace sin escudos. Unica clase capaz de encolar el ataque de Control Mental"<<endl;
-    if(!(cin>>clase)){
-   cin.clear(); 
-   cin.ignore(10000 , '\n');
-   clase = 0; 
+    if(!leer_entero(clase)){
+        clase = 0;
     }
     switch (clase){
         case 1:
