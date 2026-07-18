@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(g++ --version)",
+      "Bash(g++ -std=c++17 -Wall -fsyntax-only defensaIND.cpp)",
+      "Bash(g++ -std=c++17 -o /tmp/defensaIND_test defensaIND.cpp)",
+      "Bash(timeout 5 /tmp/defensaIND_test.exe)",
+      "Bash(echo \"EXIT CODE: $?\")",
+      "Read(//tmp/**)",
+      "Bash(printf \"1\\\\nx\\\\n8\\\\n\" | timeout 5 /tmp/defensaIND_test.exe > /tmp/out2.txt 2>&1; echo \"EXIT CODE: $?\"; tail -10 /tmp/out2.txt)"
+    ],
+    "additionalDirectories": [
+      "\\tmp"
+    ]
+  }
+}
