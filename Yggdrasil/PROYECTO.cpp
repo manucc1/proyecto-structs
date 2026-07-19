@@ -1,3 +1,5 @@
+//Proyecto Yggdrasil - Estructuras de Datos
+//Integrantes: Jesus Manucci, Julio Sequera, Samuel Marquez, Gabriel Alvarez
 //librerias
 #include <iostream>
 #include <string>
@@ -5,19 +7,25 @@
 #include <ctime>
 #include <cstdlib>
 #include <fstream>
+#include <windows.h>
 using namespace std;
 //Declaracion de Estructuras
-//Aqui comienza Samuel Marquez
 string arsenal_armas[5]={"Laser_estandar","Perforante","troyano","Disrupcion","Racimo"};
 string arsenal_blast[5]={"Laser","EMP","Troyano","Disrupcion","Racimo"};
 struct defensas{
     string Escudo;
+    int resistencia=0;//cuanto daño absorbe antes de romperse (Defensa en Danno=Ataque-Defensa)
+    int durabilidad=1;//golpes que aguanta antes de romperse (catalogo: valor2 Durabilidad)
+    int costo_uso=0;//HP que le cuesta al operativo cada vez que este escudo absorbe (catalogo: valor3 Costo_uso)
     defensas *siguiente_defensa=nullptr;
 };
 struct armas{
     string arma;
     int id_arma;
     int tipo_arma=0;//0=generico (danno de clase); 1-5=Blast (ver combate)
+    int danno_arma=0;//0=usa el danno de la clase; >0 = danno propio (armas del catalogo)
+    int municion=-1;//-1=no aplica (arma de un solo uso); >0 = disparos restantes (catalogo: valor2 Municion)
+    string categoria="";//categoria del catalogo (Area/Precision/Hackeo/Cuerpo_A_Cuerpo/etc), vacio si no es del catalogo
     armas*siguiente_arma=nullptr;
 };
 struct Operativo{
@@ -26,6 +34,8 @@ struct Operativo{
     int HP_Base;
     int numero_de_escudos;
     int danno;
+    int fortaleza=0;//defensa plana: se resta al danno recibido antes de pasar por el escudo (heroes/personajes)
+    int rapidez=10;//determina quien ataca primero en un nodo; el Peso de las armas la reduce
     string clase;
     string tipo_escudo;
     defensas* puntero_cabeza_defensas=nullptr;
@@ -70,7 +80,8 @@ int cantidad_datos_armas=0;
 DatoEquipo* datos_escudos=nullptr;
 int cantidad_datos_escudos=0;
 //Prototipos de Funciones
-void asignar_clase(Operativo*&Nuevo_operativo);
+int resistencia_por_tipo(string tipo_escudo);
+bool asignar_clase(Operativo*&Nuevo_operativo);
 void crear_pila_escudos(Operativo*&Nuevo_operativo);
 void crear_armamento(Operativo*&Nuevo_operativo);
 void fabricar_operativo();
@@ -78,6 +89,10 @@ void insertar_operativos_a_lista(Operativo*& cabeza, Operativo* nuevo_operativo)
 void insertar_en_arbol(Operativo* nuevo);
 void imprimir_arbol(NodoBTree4* nodo, int nivel);
 void buscar_en_arbol_con_ruta(int id);
+void liberar_arbol(NodoBTree4* nodo);
+NodoBTree4* buscar_hoja_mas_chica(NodoBTree4* nodo);
+void arreglar_underflow(NodoBTree4* nodo);
+void quitar_ocupante_de_hoja(NodoBTree4* hoja, int pos);
 bool quitar_operativo_del_arbol(int id);
 void destruir_operativo_completo(Operativo* victima);
 void resolver_combate_en_nodo(NodoBTree4* nodo);
@@ -87,6 +102,10 @@ void aplicar_danno_a_nodo(NodoBTree4* nodo, int danno);
 void agregar_arma_blast_a_operativo(int id);
 void agregar_arma_blast_especifico(int id, int tipo);
 void invocar_heroe(int numero);
+void crear_arma_personalizada();
+void crear_arma_desde_catalogo();
+void agregar_escudo_desde_catalogo();
+bool crear_operativo_personalizado();
 void crear_operativo_simulado(int id, int bando);
 void contar_sobrevivientes_inorden(NodoBTree4* nodo, int &neon, int &omega);
 void iniciar_simulacion();
@@ -113,13 +132,22 @@ void limpiarMemoria();
 void mostrarMenu();
 void autodestruir_operativo(int id);
 bool leer_entero(int &valor);
+bool entrada_agotada();
 //Desarrollo de funciones
+bool ultima_entrada_agotada=false;//se actualiza en cada leer_entero, antes de limpiar cin
+
+bool entrada_agotada(){//true si la ultima lectura fallo por EOF (stdin cerrado), no por dato invalido
+    return ultima_entrada_agotada;
+}
+
 bool leer_entero(int &valor){//Lee un entero y limpia cin si falla, para evitar bucles infinitos con entradas invalidas
     if(!(cin>>valor)){
+        ultima_entrada_agotada=cin.eof();
         cin.clear();
         cin.ignore(10000,'\n');
         return false;
     }
+    ultima_entrada_agotada=false;
     return true;
 }
 
@@ -219,12 +247,12 @@ void mostrar_datos_equipo(DatoEquipo* arreglo, int cantidad){//imprime nombre, c
     }
 }
 
-void asignar_clase(Operativo*&Nuevo_operativo){//Permite Asignar la clase de un nuevo operativo
+bool asignar_clase(Operativo*&Nuevo_operativo){//Permite Asignar la clase de un nuevo operativo
     int clase;
-    bool clase_valida = false;                                         
-    
-    
-    do{                                                                            
+    bool clase_valida = false;
+
+
+    do{
     cout<<"1.Juggernaut (Tanque)"<<endl;
     cout<<"-HP Base: 150"<<endl;
     cout<<"-Arma Base: Danno 15"<<endl;
@@ -240,6 +268,7 @@ void asignar_clase(Operativo*&Nuevo_operativo){//Permite Asignar la clase de un 
     cout<<"-Arma base: Danno 10"<<endl;
     cout<<"Inventario Inicial: Nace sin escudos. Unica clase capaz de encolar el ataque de Control Mental"<<endl;
     if(!leer_entero(clase)){
+        if(entrada_agotada()){ cout<<"Entrada agotada. Cancelando creacion."<<endl; return false; }
         clase = 0;
     }
     switch (clase){
@@ -251,7 +280,7 @@ void asignar_clase(Operativo*&Nuevo_operativo){//Permite Asignar la clase de un 
             Nuevo_operativo->tipo_escudo="Fisicos";
             crear_pila_escudos(Nuevo_operativo);
             crear_armamento(Nuevo_operativo);
-            clase_valida = true; 
+            clase_valida = true;
             break;
         case 2:
             Nuevo_operativo->clase="Ejecutor";
@@ -261,26 +290,37 @@ void asignar_clase(Operativo*&Nuevo_operativo){//Permite Asignar la clase de un 
             Nuevo_operativo->tipo_escudo="Anti-Plasma";
             crear_pila_escudos(Nuevo_operativo);
             crear_armamento(Nuevo_operativo);
-            clase_valida = true; 
+            clase_valida = true;
             break;
         case 3:
             Nuevo_operativo->clase="Espectro";
             Nuevo_operativo->HP_Base=60;
-            Nuevo_operativo->numero_de_escudos=0;                        
-            Nuevo_operativo->tipo_escudo="Ninguno"; 
+            Nuevo_operativo->numero_de_escudos=0;
+            Nuevo_operativo->tipo_escudo="Ninguno";
             Nuevo_operativo->danno=10;
             crear_armamento(Nuevo_operativo);
-            clase_valida = true; 
+            clase_valida = true;
             break;
        default:
        cout<<"dato invalido .Por Favor ingrese 1 , 2 o 3"<<endl;
     }
 }while(!clase_valida);
+    return true;
 }
+int resistencia_por_tipo(string tipo_escudo){//cuanto absorbe cada tipo de escudo antes de romperse
+    //Fisicos=30 esta confirmado por el ejemplo de la guia (Tanque absorbe 30 de un golpe de 50).
+    //Anti-Plasma y Espejo no tienen un valor dado en la guia; son una estimacion razonable.
+    if(tipo_escudo=="Fisicos" || tipo_escudo=="Fisico") return 30;
+    if(tipo_escudo=="Anti-Plasma") return 15;
+    if(tipo_escudo=="Espejo") return 35;
+    return 0;
+}
+
 void crear_pila_escudos(Operativo*&Nuevo_operativo){//Permite crear la pila de escudos de un operativo
     for(int i=0;i<Nuevo_operativo->numero_de_escudos;i++){
         defensas* puntero_nuevo_escudo=new defensas();
         puntero_nuevo_escudo->Escudo=Nuevo_operativo->tipo_escudo;
+        puntero_nuevo_escudo->resistencia=resistencia_por_tipo(Nuevo_operativo->tipo_escudo);
         puntero_nuevo_escudo->siguiente_defensa=Nuevo_operativo->puntero_cabeza_defensas;
         Nuevo_operativo->puntero_cabeza_defensas=puntero_nuevo_escudo;
     }
@@ -332,12 +372,16 @@ if(leer_entero(Nuevo_operativo->Bando) && (Nuevo_operativo->Bando == 1 || Nuevo_
 bando_valido = true;
 }
 else{
+if(entrada_agotada()){ cout<<"Entrada agotada. Cancelando creacion."<<endl; delete Nuevo_operativo; return; }
 cout<<"Dato invalido por favor ingrese 1 o 2"<<endl;
 }
 }while(!bando_valido);
-                                                              
-   
-    asignar_clase(Nuevo_operativo);
+
+
+    if(!asignar_clase(Nuevo_operativo)){
+        delete Nuevo_operativo;
+        return;
+    }
     insertar_operativos_a_lista(Cabeza_lista_operativos, Nuevo_operativo);
     insertar_en_arbol(Nuevo_operativo);
 
@@ -356,12 +400,12 @@ void insertar_operativos_a_lista(Operativo*& cabeza, Operativo* nuevo_operativo)
         }   
         nuevo_operativo->siguiente_operativo = actual->siguiente_operativo;
         actual->siguiente_operativo = nuevo_operativo;
-    }//Finaliza parte del trabajo de Julio Sequera
+    }
 }
 
 //Arbol B-4 (Entrega 2)
 void insertar_en_arbol(Operativo* nuevo){
-    //Caso 1: el arbol esta vacio, el nuevo operativo se convierte en la raiz
+    //si el arbol esta vacio, el nuevo operativo se convierte en la raiz
     if(raiz_arbol==nullptr){
         NodoBTree4* nueva_raiz=new NodoBTree4();
         nueva_raiz->ocupantes[0]=nuevo;
@@ -370,7 +414,7 @@ void insertar_en_arbol(Operativo* nuevo){
         return;
     }
 
-    //Paso 1: descender desde la raiz hasta la hoja donde corresponde insertar
+    //bajar desde la raiz hasta la hoja donde corresponde insertar
     NodoBTree4* actual=raiz_arbol;
     while(actual->hijos[0]!=nullptr){
         int indice_hijo=0;
@@ -380,86 +424,91 @@ void insertar_en_arbol(Operativo* nuevo){
         actual=actual->hijos[indice_hijo];
     }
 
-    //clave_a_subir e hijo_derecho_nuevo viajan hacia arriba cuando hay que dividir un nodo
-    //hijo_derecho_nuevo queda en nullptr mientras el split ocurre en una hoja
-    Operativo* clave_a_subir=nuevo;
-    NodoBTree4* hijo_derecho_nuevo=nullptr;
+    //"clave" es lo que estamos insertando en este momento; "hijo_der" es su hijo
+    //derecho. Casi siempre hijo_der es nulo (estamos en una hoja); cuando un nodo
+    //se divide, la clave del medio sube con el nodo nuevo como hijo derecho
+    Operativo* clave=nuevo;
+    NodoBTree4* hijo_der=nullptr;
 
-    //Paso 2: insertar en "actual"; si se llena, dividir y propagar hacia el padre
     while(actual!=nullptr){
-        if(actual->cantidad_ocupantes<3){
-            //Caso simple: todavia hay espacio, se inserta ordenado y se termina
+
+        if(actual->cantidad_ocupantes < 3){
+            //hay espacio: se inserta ordenado corriendo los mayores un lugar
             int pos=actual->cantidad_ocupantes;
-            while(pos>0 && actual->ocupantes[pos-1]->ID_Clave > clave_a_subir->ID_Clave){
+            while(pos>0 && actual->ocupantes[pos-1]->ID_Clave > clave->ID_Clave){
                 actual->ocupantes[pos]=actual->ocupantes[pos-1];
                 actual->hijos[pos+1]=actual->hijos[pos];
                 pos--;
             }
-            actual->ocupantes[pos]=clave_a_subir;
-            actual->hijos[pos+1]=hijo_derecho_nuevo;
-            if(hijo_derecho_nuevo!=nullptr) hijo_derecho_nuevo->puntero_padre=actual;
+            actual->ocupantes[pos]=clave;
+            actual->hijos[pos+1]=hijo_der;
+            if(hijo_der!=nullptr) hijo_der->puntero_padre=actual;
             actual->cantidad_ocupantes++;
             return;
         }
 
-        //Caso overflow: "actual" ya tiene 3 ocupantes, se arma un arreglo temporal de 4
-        //para calcular el split (el struct real solo tiene espacio para 3)
-        Operativo* temp_ocupantes[4];
-        NodoBTree4* temp_hijos[5];
-        for(int i=0;i<3;i++) temp_ocupantes[i]=actual->ocupantes[i];
-        for(int i=0;i<4;i++) temp_hijos[i]=actual->hijos[i];
+        //el nodo esta lleno (3 ocupantes): toca dividirlo. primero se ordenan
+        //a mano los 3 que ya habia mas el nuevo, segun donde caiga "clave"
+        Operativo* val[4];
+        NodoBTree4* hij[5];
 
-        //insertar clave_a_subir (con su hijo derecho) en su posicion ordenada dentro del temporal
-        int pos=3;
-        while(pos>0 && temp_ocupantes[pos-1]->ID_Clave > clave_a_subir->ID_Clave){
-            temp_ocupantes[pos]=temp_ocupantes[pos-1];
-            temp_hijos[pos+1]=temp_hijos[pos];
-            pos--;
+        if(clave->ID_Clave < actual->ocupantes[0]->ID_Clave){
+            val[0]=clave;              val[1]=actual->ocupantes[0]; val[2]=actual->ocupantes[1]; val[3]=actual->ocupantes[2];
+            hij[0]=actual->hijos[0];   hij[1]=hijo_der;              hij[2]=actual->hijos[1];      hij[3]=actual->hijos[2]; hij[4]=actual->hijos[3];
         }
-        temp_ocupantes[pos]=clave_a_subir;
-        temp_hijos[pos+1]=hijo_derecho_nuevo;
+        else if(clave->ID_Clave < actual->ocupantes[1]->ID_Clave){
+            val[0]=actual->ocupantes[0]; val[1]=clave;              val[2]=actual->ocupantes[1]; val[3]=actual->ocupantes[2];
+            hij[0]=actual->hijos[0];      hij[1]=actual->hijos[1];  hij[2]=hijo_der;              hij[3]=actual->hijos[2]; hij[4]=actual->hijos[3];
+        }
+        else if(clave->ID_Clave < actual->ocupantes[2]->ID_Clave){
+            val[0]=actual->ocupantes[0]; val[1]=actual->ocupantes[1]; val[2]=clave;              val[3]=actual->ocupantes[2];
+            hij[0]=actual->hijos[0];      hij[1]=actual->hijos[1];      hij[2]=actual->hijos[2];  hij[3]=hijo_der;         hij[4]=actual->hijos[3];
+        }
+        else{
+            val[0]=actual->ocupantes[0]; val[1]=actual->ocupantes[1]; val[2]=actual->ocupantes[2]; val[3]=clave;
+            hij[0]=actual->hijos[0];      hij[1]=actual->hijos[1];      hij[2]=actual->hijos[2];      hij[3]=actual->hijos[3]; hij[4]=hijo_der;
+        }
 
-        //Dividir: la clave del medio (indice 2) sube; "actual" se queda con la mitad
-        //izquierda y "nodo_derecho" es un nodo nuevo con la mitad derecha
-        actual->ocupantes[0]=temp_ocupantes[0];
-        actual->ocupantes[1]=temp_ocupantes[1];
+        //"actual" se queda con los 2 valores menores
+        actual->ocupantes[0]=val[0];
+        actual->ocupantes[1]=val[1];
         actual->ocupantes[2]=nullptr;
         actual->cantidad_ocupantes=2;
-        actual->hijos[0]=temp_hijos[0];
-        actual->hijos[1]=temp_hijos[1];
-        actual->hijos[2]=temp_hijos[2];
+        actual->hijos[0]=hij[0];
+        actual->hijos[1]=hij[1];
+        actual->hijos[2]=hij[2];
         actual->hijos[3]=nullptr;
 
-        NodoBTree4* nodo_derecho=new NodoBTree4();
-        nodo_derecho->ocupantes[0]=temp_ocupantes[3];
-        nodo_derecho->cantidad_ocupantes=1;
-        nodo_derecho->hijos[0]=temp_hijos[3];
-        nodo_derecho->hijos[1]=temp_hijos[4];
-        nodo_derecho->puntero_padre=actual->puntero_padre;
+        //se crea un nodo nuevo con el valor mayor
+        NodoBTree4* nodo_nuevo=new NodoBTree4();
+        nodo_nuevo->ocupantes[0]=val[3];
+        nodo_nuevo->cantidad_ocupantes=1;
+        nodo_nuevo->hijos[0]=hij[3];
+        nodo_nuevo->hijos[1]=hij[4];
+        nodo_nuevo->puntero_padre=actual->puntero_padre;
 
-        //los hijos que pasaron a "nodo_derecho" deben apuntar a su nuevo padre
-        if(nodo_derecho->hijos[0]!=nullptr) nodo_derecho->hijos[0]->puntero_padre=nodo_derecho;
-        if(nodo_derecho->hijos[1]!=nullptr) nodo_derecho->hijos[1]->puntero_padre=nodo_derecho;
+        if(nodo_nuevo->hijos[0]!=nullptr) nodo_nuevo->hijos[0]->puntero_padre=nodo_nuevo;
+        if(nodo_nuevo->hijos[1]!=nullptr) nodo_nuevo->hijos[1]->puntero_padre=nodo_nuevo;
 
-        Operativo* clave_promovida=temp_ocupantes[2];
+        Operativo* val_medio=val[2]; //este es el que sube al padre
 
         if(actual->puntero_padre==nullptr){
-            //"actual" era la raiz: se crea una nueva raiz con la clave promovida
-            NodoBTree4* nueva_raiz=new NodoBTree4();
-            nueva_raiz->ocupantes[0]=clave_promovida;
-            nueva_raiz->cantidad_ocupantes=1;
-            nueva_raiz->hijos[0]=actual;
-            nueva_raiz->hijos[1]=nodo_derecho;
-            actual->puntero_padre=nueva_raiz;
-            nodo_derecho->puntero_padre=nueva_raiz;
-            raiz_arbol=nueva_raiz;
+            //"actual" era la raiz: hay que crear una raiz nueva
+            NodoBTree4* raiz_nueva=new NodoBTree4();
+            raiz_nueva->ocupantes[0]=val_medio;
+            raiz_nueva->cantidad_ocupantes=1;
+            raiz_nueva->hijos[0]=actual;
+            raiz_nueva->hijos[1]=nodo_nuevo;
+            actual->puntero_padre=raiz_nueva;
+            nodo_nuevo->puntero_padre=raiz_nueva;
+            raiz_arbol=raiz_nueva;
             return;
         }
 
-        //"actual" no era la raiz: la clave promovida sigue subiendo, se intenta
-        //insertar en el padre en la siguiente vuelta del ciclo
-        clave_a_subir=clave_promovida;
-        hijo_derecho_nuevo=nodo_derecho;
+        //no era la raiz: el valor del medio sigue subiendo, se intenta
+        //insertar en el padre en la siguiente vuelta del bucle
+        clave=val_medio;
+        hijo_der=nodo_nuevo;
         actual=actual->puntero_padre;
     }
 }
@@ -485,7 +534,7 @@ void imprimir_arbol(NodoBTree4* nodo, int nivel){//imprime el arbol de forma jer
 }
 
 void buscar_en_arbol_con_ruta(int id){//busca un id e imprime la ruta de nodos recorrida desde la raiz
-    if(raiz_arbol==nullptr){ cout<<"ID no encontrado en el arbol"<<endl; return; }
+    if(raiz_arbol==nullptr || (raiz_arbol->cantidad_ocupantes==0 && raiz_arbol->hijos[0]==nullptr)){ cout<<"ID no encontrado en el arbol"<<endl; return; }
 
     NodoBTree4* nodo=raiz_arbol;
     int nivel=0;
@@ -517,38 +566,187 @@ void buscar_en_arbol_con_ruta(int id){//busca un id e imprime la ruta de nodos r
     cout<<endl<<"ID no encontrado en el arbol"<<endl;
 }
 
-bool quitar_operativo_del_arbol(int id){//busca el id en el arbol y lo saca del nodo (rebalanceo simple, sin fusion)
-    NodoBTree4* nodo=raiz_arbol;
-    while(nodo!=nullptr){
-        int idx=-1;
-        for(int i=0;i<nodo->cantidad_ocupantes;i++){
-            if(nodo->ocupantes[i]->ID_Clave==id){ idx=i; break; }
-        }
-        if(idx!=-1){
-            //compactar el arreglo de ocupantes
-            for(int k=idx;k<nodo->cantidad_ocupantes-1;k++) nodo->ocupantes[k]=nodo->ocupantes[k+1];
-            nodo->cantidad_ocupantes--;
-            nodo->ocupantes[nodo->cantidad_ocupantes]=nullptr;
+void liberar_arbol(NodoBTree4* nodo){//libera los nodos del arbol (los Operativo se liberan aparte, en limpiarMemoria)
+    if(nodo==nullptr) return;
+    //un nodo con N ocupantes tiene a lo sumo N+1 hijos validos; recorrer hasta 4 arrastra
+    //punteros de hijos obsoletos que quedan tras un underflow y libera el mismo subarbol dos veces
+    for(int i=0;i<=nodo->cantidad_ocupantes;i++) liberar_arbol(nodo->hijos[i]);
+    delete nodo;
+}
 
-            //si la hoja quedo vacia, se desconecta del padre (o se vacia el arbol)
-            if(nodo->cantidad_ocupantes==0 && nodo->hijos[0]==nullptr){
-                if(nodo->puntero_padre==nullptr){
-                    raiz_arbol=nullptr;
-                }
-                else{
-                    for(int k=0;k<4;k++){
-                        if(nodo->puntero_padre->hijos[k]==nodo) nodo->puntero_padre->hijos[k]=nullptr;
-                    }
-                }
-                delete nodo;
+NodoBTree4* buscar_hoja_mas_chica(NodoBTree4* nodo){//baja por el primer hijo hasta llegar a una hoja
+    while(nodo->hijos[0]!=nullptr){
+        nodo=nodo->hijos[0];
+    }
+    return nodo;
+}
+
+void arreglar_underflow(NodoBTree4* nodo){//nodo tiene 0 ocupantes: pide prestado a un hermano o se fusiona con uno
+    //el arbol sube un nivel por vuelta, asi que en un arbol sano esto termina rapido;
+    //el tope evita que quede colgado si algun puntero_padre queda mal armado
+    int vueltas_seguridad=0;
+    while(nodo->cantidad_ocupantes==0 && nodo->puntero_padre!=nullptr && vueltas_seguridad<1000){
+        vueltas_seguridad++;
+        NodoBTree4* padre=nodo->puntero_padre;
+
+        //encontrar el indice de "nodo" entre los hijos del padre
+        int idx=0;
+        while(padre->hijos[idx]!=nodo) idx++;
+
+        NodoBTree4* hermano_izq=(idx>0)? padre->hijos[idx-1] : nullptr;
+        NodoBTree4* hermano_der=(idx<padre->cantidad_ocupantes)? padre->hijos[idx+1] : nullptr;
+
+        //si el padre ya esta hueco (0 claves, "nodo" es su unico hijo), no tiene
+        //ningun hermano de ningun lado: no hay con quien pedir prestado ni fusionarse.
+        //se deja "nodo" vacio ahi mismo (misma logica seguida para la raiz hueca)
+        if(hermano_izq==nullptr && hermano_der==nullptr) return;
+
+        //1) pedir prestado al hermano izquierdo si le sobra (tiene mas de 1)
+        if(hermano_izq!=nullptr && hermano_izq->cantidad_ocupantes>1){
+            NodoBTree4* hijo_extra=nodo->hijos[0];
+            nodo->hijos[1]=hijo_extra;
+            nodo->ocupantes[0]=padre->ocupantes[idx-1];
+            nodo->hijos[0]=hermano_izq->hijos[hermano_izq->cantidad_ocupantes];
+            if(nodo->hijos[0]!=nullptr) nodo->hijos[0]->puntero_padre=nodo;
+            nodo->cantidad_ocupantes=1;
+
+            padre->ocupantes[idx-1]=hermano_izq->ocupantes[hermano_izq->cantidad_ocupantes-1];
+
+            hermano_izq->ocupantes[hermano_izq->cantidad_ocupantes-1]=nullptr;
+            hermano_izq->hijos[hermano_izq->cantidad_ocupantes]=nullptr;
+            hermano_izq->cantidad_ocupantes--;
+            return;
+        }
+
+        //2) pedir prestado al hermano derecho si le sobra
+        if(hermano_der!=nullptr && hermano_der->cantidad_ocupantes>1){
+            nodo->ocupantes[0]=padre->ocupantes[idx];
+            nodo->hijos[1]=hermano_der->hijos[0];
+            if(nodo->hijos[1]!=nullptr) nodo->hijos[1]->puntero_padre=nodo;
+            nodo->cantidad_ocupantes=1;
+
+            padre->ocupantes[idx]=hermano_der->ocupantes[0];
+
+            for(int k=0;k<hermano_der->cantidad_ocupantes-1;k++) hermano_der->ocupantes[k]=hermano_der->ocupantes[k+1];
+            for(int k=0;k<hermano_der->cantidad_ocupantes;k++) hermano_der->hijos[k]=hermano_der->hijos[k+1];
+            hermano_der->ocupantes[hermano_der->cantidad_ocupantes-1]=nullptr;
+            hermano_der->cantidad_ocupantes--;
+            return;
+        }
+
+        //3) nadie tiene de sobra: fusionar con un hermano. "nodo" siempre sobrevive
+        //   y absorbe al hermano; el que se borra es el hermano, nunca "nodo" ni "padre"
+        //   (ambos pueden ser nodos que combate_automatico todavia tiene en su pila
+        //   de llamadas; borrarlos dejaria un puntero colgante ahi arriba)
+        int claves_padre=padre->cantidad_ocupantes;
+
+        if(hermano_izq!=nullptr){
+            NodoBTree4* hijo_extra=nodo->hijos[0];
+            int n=hermano_izq->cantidad_ocupantes;
+
+            for(int k=0;k<n;k++){
+                nodo->ocupantes[k]=hermano_izq->ocupantes[k];
+                nodo->hijos[k]=hermano_izq->hijos[k];
+                if(nodo->hijos[k]!=nullptr) nodo->hijos[k]->puntero_padre=nodo;
             }
+            nodo->ocupantes[n]=padre->ocupantes[idx-1];
+            nodo->hijos[n]=hermano_izq->hijos[n];
+            if(nodo->hijos[n]!=nullptr) nodo->hijos[n]->puntero_padre=nodo;
+            nodo->hijos[n+1]=hijo_extra;
+            if(nodo->hijos[n+1]!=nullptr) nodo->hijos[n+1]->puntero_padre=nodo;
+            nodo->cantidad_ocupantes=n+1;
+
+            delete hermano_izq;
+
+            for(int k=idx-1;k<claves_padre-1;k++) padre->ocupantes[k]=padre->ocupantes[k+1];
+            for(int k=idx-1;k<claves_padre;k++) padre->hijos[k]=padre->hijos[k+1];
+        }
+        else{
+            int n=hermano_der->cantidad_ocupantes;
+
+            nodo->ocupantes[0]=padre->ocupantes[idx];
+            nodo->hijos[1]=hermano_der->hijos[0];
+            if(nodo->hijos[1]!=nullptr) nodo->hijos[1]->puntero_padre=nodo;
+            for(int k=0;k<n;k++){
+                nodo->ocupantes[k+1]=hermano_der->ocupantes[k];
+                nodo->hijos[k+2]=hermano_der->hijos[k+1];
+                if(nodo->hijos[k+2]!=nullptr) nodo->hijos[k+2]->puntero_padre=nodo;
+            }
+            nodo->cantidad_ocupantes=n+1;
+
+            delete hermano_der;
+
+            for(int k=idx;k<claves_padre-1;k++) padre->ocupantes[k]=padre->ocupantes[k+1];
+            for(int k=idx+1;k<claves_padre;k++) padre->hijos[k]=padre->hijos[k+1];
+        }
+
+        padre->cantidad_ocupantes--;
+        padre->ocupantes[padre->cantidad_ocupantes]=nullptr;
+        padre->hijos[padre->cantidad_ocupantes+1]=nullptr;
+
+        //si el padre tambien quedo vacio, seguir arreglando un nivel mas arriba.
+        //si el padre es la raiz, el while de arriba corta solo (la raiz no tiene padre):
+        //se deja con 0 claves y 1 solo hijo en vez de borrarla, por la misma razon
+        //de arriba (la raiz tambien puede estar en la pila de combate_automatico)
+        nodo=padre;
+    }
+}
+
+void quitar_ocupante_de_hoja(NodoBTree4* hoja, int pos){//saca un ocupante de una hoja y corre los demas
+    for(int k=pos;k<hoja->cantidad_ocupantes-1;k++){
+        hoja->ocupantes[k]=hoja->ocupantes[k+1];
+    }
+    hoja->cantidad_ocupantes--;
+    hoja->ocupantes[hoja->cantidad_ocupantes]=nullptr;
+
+    if(hoja->cantidad_ocupantes==0 && hoja->puntero_padre!=nullptr){
+        //underflow: pedir prestado a un hermano o fusionarse con uno
+        arreglar_underflow(hoja);
+    }
+    //si "hoja" no tiene padre (es toda la raiz) se deja vacia ahi mismo, sin
+    //borrarla: combate_automatico puede tener ese mismo puntero mas arriba
+    //en la pila de llamadas, y borrarlo lo dejaria colgando.
+}
+
+bool quitar_operativo_del_arbol(int id){
+    NodoBTree4* nodo=raiz_arbol;
+
+    while(nodo!=nullptr){
+        //buscar el id en este nodo
+        int pos=-1;
+        for(int i=0;i<nodo->cantidad_ocupantes;i++){
+            if(nodo->ocupantes[i]->ID_Clave==id){
+                pos=i;
+                break;
+            }
+        }
+
+        if(pos!=-1){
+            if(nodo->hijos[0]==nullptr){
+                //es una hoja: se saca directo
+                quitar_ocupante_de_hoja(nodo, pos);
+                return true;
+            }
+
+            //no es una hoja: si sacamos la clave asi nomas, el nodo se queda
+            //con menos claves pero con los mismos hijos, y eso rompe el arbol.
+            //en vez de eso la reemplazamos por su "sucesor": la clave mas chica
+            //de todas las que son mayores que la que estamos borrando. esa clave
+            //siempre vive en una hoja, asi que sacarla de ahi es el caso facil.
+            NodoBTree4* hoja=buscar_hoja_mas_chica(nodo->hijos[pos+1]);
+            nodo->ocupantes[pos]=hoja->ocupantes[0];
+            quitar_ocupante_de_hoja(hoja, 0);
             return true;
         }
-        //descender al hijo correcto
+
+        //no estaba aqui: bajar por el hijo que corresponda
         int indice_hijo=0;
-        while(indice_hijo<nodo->cantidad_ocupantes && id > nodo->ocupantes[indice_hijo]->ID_Clave) indice_hijo++;
+        while(indice_hijo<nodo->cantidad_ocupantes && id > nodo->ocupantes[indice_hijo]->ID_Clave){
+            indice_hijo++;
+        }
         nodo=nodo->hijos[indice_hijo];
     }
+
     return false;
 }
 
@@ -572,14 +770,35 @@ void destruir_operativo_completo(Operativo* victima){//vacia inventario, saca de
     delete victima;
 }
 
-void aplicar_danno_a_operativo(NodoBTree4* nodo, int indice, int danno){//escudo primero, luego HP; elimina si muere
+void aplicar_danno_a_operativo(NodoBTree4* nodo, int indice, int danno){//Danno=Ataque-Fortaleza-Defensa; el escudo aguanta segun su Durabilidad
     Operativo* victima=nodo->ocupantes[indice];
+
+    int danno_neto=danno-victima->fortaleza;//Fortaleza (heroes/personajes) resta danno antes del escudo
+    if(danno_neto<1) danno_neto=1;//minimo 1 de danno: ningun operativo es invulnerable
+
     if(victima->puntero_cabeza_defensas!=nullptr){
-        eliminar_escudo_superior(victima);
-        cout<<" -> absorbido por escudo (se rompe)"<<endl;
+        defensas* escudo=victima->puntero_cabeza_defensas;
+        int resistencia=escudo->resistencia;
+        int restante=danno_neto-resistencia;
+        if(restante<1) restante=1;//el escudo tampoco puede dejar el golpe en 0
+
+        escudo->durabilidad--;
+        if(escudo->costo_uso>0) victima->HP_Base-=escudo->costo_uso;//costo de activacion, se paga siempre que absorbe
+
+        cout<<" -> escudo (resistencia "<<resistencia<<")";
+        if(escudo->durabilidad<=0){
+            eliminar_escudo_superior(victima);
+            cout<<" se rompe";
+        }
+        else{
+            cout<<" resiste ("<<escudo->durabilidad<<" golpes restantes)";
+        }
+
+        victima->HP_Base-=restante;
+        cout<<", "<<restante<<" pasan al HP (HP restante: "<<victima->HP_Base<<")"<<endl;
     }
     else{
-        victima->HP_Base-=danno;
+        victima->HP_Base-=danno_neto;
         cout<<" -> impacta HP (HP restante: "<<victima->HP_Base<<")"<<endl;
     }
     if(victima->HP_Base<=0){
@@ -588,13 +807,28 @@ void aplicar_danno_a_operativo(NodoBTree4* nodo, int indice, int danno){//escudo
     }
 }
 
-void aplicar_danno_a_nodo(NodoBTree4* nodo, int danno){//Racimo: danno a todos los ocupantes de un nodo
+void aplicar_danno_a_nodo(NodoBTree4* nodo, int danno){//Racimo: mismo calculo (Fortaleza + Durabilidad/Costo_uso del escudo) para todos los ocupantes del nodo
     if(nodo==nullptr) return;
     int i=0;
     while(i<nodo->cantidad_ocupantes){
         Operativo* victima=nodo->ocupantes[i];
-        if(victima->puntero_cabeza_defensas!=nullptr) eliminar_escudo_superior(victima);
-        else victima->HP_Base-=danno;
+
+        int danno_neto=danno-victima->fortaleza;
+        if(danno_neto<1) danno_neto=1;//minimo 1 de danno: ningun operativo es invulnerable
+
+        if(victima->puntero_cabeza_defensas!=nullptr){
+            defensas* escudo=victima->puntero_cabeza_defensas;
+            int resistencia=escudo->resistencia;
+            int restante=danno_neto-resistencia;
+            if(restante<1) restante=1;//el escudo tampoco puede dejar el golpe en 0
+            escudo->durabilidad--;
+            if(escudo->costo_uso>0) victima->HP_Base-=escudo->costo_uso;
+            if(escudo->durabilidad<=0) eliminar_escudo_superior(victima);
+            victima->HP_Base-=restante;
+        }
+        else{
+            victima->HP_Base-=danno_neto;
+        }
 
         if(victima->HP_Base<=0){
             cout<<"  ID="<<victima->ID_Clave<<" eliminado por Racimo"<<endl;
@@ -612,11 +846,24 @@ void resolver_combate_en_nodo(NodoBTree4* nodo){//combate entre bandos presentes
     }
     if(!(hay_bando1 && hay_bando2)) return;//no hay enemigos en este nodo
 
-    int i=0;
-    while(i<nodo->cantidad_ocupantes){
-        Operativo* atacante=nodo->ocupantes[i];
+    while(true){
+        //elegir quien ataca esta ronda: el operativo con mayor Rapidez que tenga arma y algun enemigo en el nodo
+        int indice_atacante=-1;
+        for(int k=0;k<nodo->cantidad_ocupantes;k++){
+            Operativo* candidato=nodo->ocupantes[k];
+            if(candidato->puntero_principio==nullptr) continue;//sin armas, no ataca
 
-        if(atacante->puntero_principio==nullptr){ i++; continue; }//no tiene armas, no ataca
+            bool tiene_enemigo=false;
+            for(int j=0;j<nodo->cantidad_ocupantes;j++){
+                if(nodo->ocupantes[j]->Bando!=candidato->Bando){ tiene_enemigo=true; break; }
+            }
+            if(!tiene_enemigo) continue;
+
+            if(indice_atacante==-1 || candidato->rapidez>nodo->ocupantes[indice_atacante]->rapidez) indice_atacante=k;
+        }
+        if(indice_atacante==-1) break;//nadie puede atacar ya en este nodo
+
+        Operativo* atacante=nodo->ocupantes[indice_atacante];
 
         //buscar enemigo con mayor ID en el mismo nodo
         int indice_enemigo=-1;
@@ -627,11 +874,20 @@ void resolver_combate_en_nodo(NodoBTree4* nodo){//combate entre bandos presentes
                 }
             }
         }
-        if(indice_enemigo==-1){ i++; continue; }//ya no quedan enemigos para este operativo
 
         int tipo=atacante->puntero_principio->tipo_arma;//0=generico, 1-5=Blast
-        int danno_generico=atacante->danno;
-        eliminar_primera_arma(atacante);//dequeue: consume el arma usada
+        int danno_propio_arma=atacante->puntero_principio->danno_arma;//>0 si el arma viene del catalogo
+        string categoria_arma=atacante->puntero_principio->categoria;//"" si no es del catalogo
+        int danno_generico=(danno_propio_arma>0)? danno_propio_arma : atacante->danno;
+
+        //Municion: las armas del catalogo con Municion>0 disparan varias veces antes de desencolarse
+        if(atacante->puntero_principio->municion>0){
+            atacante->puntero_principio->municion--;
+            if(atacante->puntero_principio->municion<=0) eliminar_primera_arma(atacante);
+        }
+        else{
+            eliminar_primera_arma(atacante);//arma de un solo uso: se consume en este disparo
+        }
 
         Operativo* enemigo=nodo->ocupantes[indice_enemigo];
         int id_atacante=atacante->ID_Clave, id_enemigo=enemigo->ID_Clave;
@@ -661,13 +917,57 @@ void resolver_combate_en_nodo(NodoBTree4* nodo){//combate entre bandos presentes
                 aplicar_danno_a_nodo(nodo, 20);
                 for(int k=0;k<4;k++) aplicar_danno_a_nodo(nodo->hijos[k], 20);
                 break;
-            default://arma generica (creada fuera de la simulacion): danno fijo de la clase
-                cout<<"Combate: ID="<<id_atacante<<"("<<bando_atacante<<") ataca a ID="<<id_enemigo<<"("<<bando_enemigo<<") con danno "<<danno_generico;
-                aplicar_danno_a_operativo(nodo, indice_enemigo, danno_generico);
+            default://arma generica (catalogo o creada fuera de la simulacion): efecto segun su Categoria
+                if(categoria_arma=="Área"){//danno dividido entre todos los enemigos del nodo
+                    int ids_enemigos[3]; int cantidad_enemigos=0;
+                    for(int j=0;j<nodo->cantidad_ocupantes;j++){
+                        if(nodo->ocupantes[j]->Bando!=atacante->Bando){ ids_enemigos[cantidad_enemigos]=nodo->ocupantes[j]->ID_Clave; cantidad_enemigos++; }
+                    }
+                    int danno_por_enemigo=danno_generico/cantidad_enemigos;
+                    if(danno_por_enemigo<1) danno_por_enemigo=1;
+                    cout<<"Combate: ID="<<id_atacante<<"("<<bando_atacante<<") lanza ataque de Area sobre "<<cantidad_enemigos<<" enemigo(s), "<<danno_por_enemigo<<" danno c/u"<<endl;
+                    for(int k=0;k<cantidad_enemigos;k++){
+                        //re-buscar el indice del enemigo: el nodo pudo reordenarse tras una muerte anterior en este mismo ataque
+                        int idx_actual=-1;
+                        for(int j=0;j<nodo->cantidad_ocupantes;j++){
+                            if(nodo->ocupantes[j]->ID_Clave==ids_enemigos[k]){ idx_actual=j; break; }
+                        }
+                        if(idx_actual!=-1){
+                            cout<<"  vs ID="<<ids_enemigos[k];
+                            aplicar_danno_a_operativo(nodo, idx_actual, danno_por_enemigo);
+                        }
+                    }
+                }
+                else if(categoria_arma=="Precisión"){//ignora el primer escudo: danno directo al HP
+                    int danno_neto=danno_generico-enemigo->fortaleza;
+                    if(danno_neto<1) danno_neto=1;//minimo 1 de danno: ningun operativo es invulnerable
+                    enemigo->HP_Base-=danno_neto;
+                    cout<<"Combate: ID="<<id_atacante<<"("<<bando_atacante<<") dispara con Precision a ID="<<id_enemigo<<"("<<bando_enemigo<<"), ignora el escudo -> HP restante: "<<enemigo->HP_Base<<endl;
+                    if(enemigo->HP_Base<=0){
+                        cout<<"  ID="<<id_enemigo<<" eliminado"<<endl;
+                        destruir_operativo_completo(enemigo);
+                    }
+                }
+                else if(categoria_arma=="Hackeo"){//10% de probabilidad de cambiar el bando del enemigo
+                    cout<<"Combate: ID="<<id_atacante<<"("<<bando_atacante<<") intenta Hackeo en ID="<<id_enemigo<<"("<<bando_enemigo<<")";
+                    if(rand()%100<10){
+                        enemigo->Bando=(enemigo->Bando==1)?2:1;
+                        cout<<" -> exito, cambia de bando"<<endl;
+                    }
+                    else{
+                        cout<<" -> fallo, sin efecto"<<endl;
+                    }
+                }
+                else if(categoria_arma=="Cuerpo_A_Cuerpo"){//danno doble (los combates de este nodo ya son cuerpo a cuerpo)
+                    cout<<"Combate: ID="<<id_atacante<<"("<<bando_atacante<<") ataca Cuerpo a Cuerpo a ID="<<id_enemigo<<"("<<bando_enemigo<<") con danno "<<danno_generico*2;
+                    aplicar_danno_a_operativo(nodo, indice_enemigo, danno_generico*2);
+                }
+                else{
+                    cout<<"Combate: ID="<<id_atacante<<"("<<bando_atacante<<") ataca a ID="<<id_enemigo<<"("<<bando_enemigo<<") con danno "<<danno_generico;
+                    aplicar_danno_a_operativo(nodo, indice_enemigo, danno_generico);
+                }
                 break;
         }
-
-        i=0;//el nodo pudo cambiar de tamano u orden (muertes, troyano, disrupcion, racimo)
     }
 }
 
@@ -716,7 +1016,7 @@ int aliados_afectados = 0;
 
 while(aliado!= nullptr){
  if(aliado->Bando == bando_aliado){
-aliado->HP_Base = aliado->HP_Base * 1.2; 
+aliado->HP_Base = (int)(aliado->HP_Base * 1.2);
 aliados_afectados++; 
  }
 aliado = aliado->siguiente_operativo; 
@@ -748,7 +1048,7 @@ void mostrar_defensas_por_id(Operativo*Cabeza_lista_operativos,int id){//Permite
     }
     cout<<"[CANTIDAD DE ESCUDOS="<<aux_operativo->numero_de_escudos<<"] "<<"[TIPO="<<aux_operativo->tipo_escudo<<"]"<<endl;
     while(aux_defensas!=nullptr){
-        cout<<"- "<<aux_defensas->Escudo<<endl;
+        cout<<"- "<<aux_defensas->Escudo<<" (Resistencia="<<aux_defensas->resistencia<<" Durabilidad="<<aux_defensas->durabilidad<<" Costo_uso="<<aux_defensas->costo_uso<<")"<<endl;
         aux_defensas = aux_defensas->siguiente_defensa;
     }
 }
@@ -765,8 +1065,8 @@ void mostrar_defensas(Operativo*aux_operativo){//permite imprimir la pila de  de
     }
     cout<<"[CANTIDAD DE ESCUDOS="<<aux_operativo->numero_de_escudos<<"] "<<"[TIPO: "<<aux_operativo->tipo_escudo<<"]"<<endl;
     while(aux_defensas!=nullptr){
-    cout<<"- "<<aux_defensas->Escudo<<endl;                                              
-    aux_defensas = aux_defensas->siguiente_defensa;                               
+    cout<<"- "<<aux_defensas->Escudo<<" (Resistencia="<<aux_defensas->resistencia<<" Durabilidad="<<aux_defensas->durabilidad<<" Costo_uso="<<aux_defensas->costo_uso<<")"<<endl;
+    aux_defensas = aux_defensas->siguiente_defensa;
     }
 }
 void mostrar_armas_por_id(Operativo*aux_operativo,int id){//permite imprimir la cola de armas de un operativo al ingresar el id del mismo
@@ -788,7 +1088,10 @@ void mostrar_armas_por_id(Operativo*aux_operativo,int id){//permite imprimir la 
     }
     cout<<"[ARSENAL DE ARMAS]"<<endl;
     while(principio_cola!=nullptr){
-        cout<<principio_cola->arma<<endl;
+        cout<<principio_cola->arma;
+        if(principio_cola->categoria!="") cout<<" (Categoria="<<principio_cola->categoria<<")";
+        if(principio_cola->municion>0) cout<<" [Municion="<<principio_cola->municion<<"]";
+        cout<<endl;
         principio_cola=principio_cola->siguiente_arma;
     }
 
@@ -805,7 +1108,10 @@ void mostrar_armas(Operativo*aux_operativo){//permite imprimir la cola de armas
     }
     cout<<"[ARSENAL DE ARMAS]"<<endl;
     while(principio_cola!=nullptr){
-        cout<<principio_cola->arma<<endl;
+        cout<<principio_cola->arma;
+        if(principio_cola->categoria!="") cout<<" (Categoria="<<principio_cola->categoria<<")";
+        if(principio_cola->municion>0) cout<<" [Municion="<<principio_cola->municion<<"]";
+        cout<<endl;
         principio_cola=principio_cola->siguiente_arma;
     }
 }
@@ -824,7 +1130,7 @@ void mostrar_operativo_por_id(Operativo*Cabeza_lista_operativos, int id){//permi
         }
     }
     cout<<"OPERATIVO"<<endl;
-    cout<<"ID="<<aux_cabeza->ID_Clave<<endl; cout<<"CLASE="<<aux_cabeza->clase<<endl; cout<<"BANDO="<<aux_cabeza->Bando<<endl; cout<<"HP BASE="<<aux_cabeza->HP_Base<<endl; cout<<"DANNO="<<aux_cabeza->danno<<endl;
+    cout<<"ID="<<aux_cabeza->ID_Clave<<endl; cout<<"CLASE="<<aux_cabeza->clase<<endl; cout<<"BANDO="<<aux_cabeza->Bando<<endl; cout<<"HP BASE="<<aux_cabeza->HP_Base<<endl; cout<<"DANNO="<<aux_cabeza->danno<<endl; cout<<"FORTALEZA="<<aux_cabeza->fortaleza<<endl; cout<<"RAPIDEZ="<<aux_cabeza->rapidez<<endl;
     mostrar_defensas(aux_cabeza);
     mostrar_armas(aux_cabeza);
 }
@@ -836,13 +1142,13 @@ void imprimir_lista_de_operativos(Operativo*Cabeza_lista_operativos){//permite i
     }
     cout<<"[OPERATIVOS]"<<endl;
     while(aux_cabeza!=nullptr){
-        cout<<"ID="<<aux_cabeza->ID_Clave<<endl;  cout<<"CLASE="<<aux_cabeza->clase<<endl; cout<<"BANDO="<<aux_cabeza->Bando<<endl; cout<<"HP BASE="<<aux_cabeza->HP_Base<<endl; cout<<"DANNO="<<aux_cabeza->danno<<endl;
+        cout<<"ID="<<aux_cabeza->ID_Clave<<endl;  cout<<"CLASE="<<aux_cabeza->clase<<endl; cout<<"BANDO="<<aux_cabeza->Bando<<endl; cout<<"HP BASE="<<aux_cabeza->HP_Base<<endl; cout<<"DANNO="<<aux_cabeza->danno<<endl; cout<<"FORTALEZA="<<aux_cabeza->fortaleza<<endl; cout<<"RAPIDEZ="<<aux_cabeza->rapidez<<endl;
         mostrar_defensas(aux_cabeza);
         mostrar_armas(aux_cabeza);
         aux_cabeza=aux_cabeza->siguiente_operativo;
-    }//Aqui termina Samuel Marquez
+    } 
 
-}//Empieza el trabajo de Gabriel Alvarez
+} 
 void eliminar_operativo_por_id(int id) {
     Operativo* actual = Cabeza_lista_operativos;
     Operativo* anterior = nullptr;
@@ -1041,12 +1347,54 @@ void agregar_escudo_a_operativo(int id){
     //Crear Escudo
     defensas*nuevo_escudo= new defensas();
     nuevo_escudo->Escudo = aux->tipo_escudo;
+    nuevo_escudo->resistencia = resistencia_por_tipo(aux->tipo_escudo);
     //Agregar escudo
     nuevo_escudo->siguiente_defensa=aux->puntero_cabeza_defensas;
     aux->puntero_cabeza_defensas=nuevo_escudo;
     //Actualizar cantidad de Escudos
     aux->numero_de_escudos++;
     cout<<"Escudo agregado"<<endl;
+}
+
+void agregar_escudo_desde_catalogo(){//escudo tomado de escudos (1).txt: usa su nombre y su Absorcion real
+    if(cantidad_datos_escudos==0){ cout<<"No hay escudos cargados del catalogo"<<endl; return; }
+
+    int id;
+    cout<<"ID del operativo: ";
+    if(!leer_entero(id)){ cout<<"ID invalido"<<endl; return; }
+
+    Operativo* aux=Cabeza_lista_operativos;
+    while(aux!=nullptr && aux->ID_Clave!=id) aux=aux->siguiente_operativo;
+    if(aux==nullptr){ cout<<"id no encontrado"<<endl; return; }
+
+    mostrar_datos_equipo(datos_escudos, cantidad_datos_escudos);
+
+    int id_catalogo;
+    bool encontrado=false;
+    int indice=-1;
+    do{
+        cout<<"ID del escudo del catalogo: ";
+        if(!leer_entero(id_catalogo)){
+            if(entrada_agotada()){ cout<<"Entrada agotada. Cancelando."<<endl; return; }
+            cout<<"Dato invalido"<<endl;
+            continue;
+        }
+        for(int i=0;i<cantidad_datos_escudos;i++){
+            if(datos_escudos[i].id==id_catalogo){ indice=i; encontrado=true; break; }
+        }
+        if(!encontrado) cout<<"Ese ID no esta en el catalogo"<<endl;
+    }while(!encontrado);
+
+    defensas* nuevo_escudo=new defensas();
+    nuevo_escudo->Escudo=datos_escudos[indice].nombre;
+    nuevo_escudo->resistencia=datos_escudos[indice].valor1;//valor1 del catalogo = Absorcion
+    nuevo_escudo->durabilidad=(datos_escudos[indice].valor2>0)? datos_escudos[indice].valor2 : 1;//valor2 = Durabilidad ("-" = 1 golpe)
+    nuevo_escudo->costo_uso=(datos_escudos[indice].valor3>0)? datos_escudos[indice].valor3 : 0;//valor3 = Costo_uso ("-" = sin costo)
+    nuevo_escudo->siguiente_defensa=aux->puntero_cabeza_defensas;
+    aux->puntero_cabeza_defensas=nuevo_escudo;
+    aux->numero_de_escudos++;
+
+    cout<<"Escudo del catalogo \""<<nuevo_escudo->Escudo<<"\" (Resistencia "<<nuevo_escudo->resistencia<<", Durabilidad "<<nuevo_escudo->durabilidad<<", Costo_uso "<<nuevo_escudo->costo_uso<<") agregado al operativo "<<id<<endl;
 }
 
 void agregar_arma_a_operativo(int id){
@@ -1102,8 +1450,9 @@ void agregar_arma_blast_especifico(int id, int tipo){//crea un arma Blast de un 
     cout<<"Blast equipado: "<<nueva_arma->arma<<endl;
 }
 
-void agregar_arma_blast_a_operativo(int id){//crea un arma tipo Blast aleatoria (1-5) y la encola
-    agregar_arma_blast_especifico(id, rand()%5+1);
+void agregar_arma_blast_a_operativo(int id){//crea un arma Blast aleatoria para tropa comun (sin Troyano ni Disrupcion, exclusivos de heroes)
+    int tipos_genericos[3]={1,2,5};//Laser, EMP, Racimo
+    agregar_arma_blast_especifico(id, tipos_genericos[rand()%3]);
 }
 
 void invocar_heroe(int numero){//crea uno de los 4 heroes unicos con su equipo fijo
@@ -1165,7 +1514,208 @@ void invocar_heroe(int numero){//crea uno de los 4 heroes unicos con su equipo f
         agregar_arma_blast_especifico(id,5);
     }
 
-    cout<<"Heroe invocado: ID="<<id<<" ("<<nuevo->clase<<")"<<endl;
+    //stats reales de heroes (1).txt cuando esta disponible: Salud=HP, Fortaleza=defensa, Rapidez=orden de ataque
+    if(numero-1<cantidad_datos_heroes){
+        DatoUnidad* datos=&datos_heroes[numero-1];
+        nuevo->HP_Base=datos->salud;
+        nuevo->fortaleza=(datos->fortaleza!=-1)? datos->fortaleza : 0;
+        nuevo->rapidez=(datos->rapidez!=-1)? datos->rapidez : nuevo->rapidez;
+        cout<<"Heroe invocado: ID="<<id<<" ("<<nuevo->clase<<") - "<<datos->nombre<<" [HP="<<nuevo->HP_Base<<" Fortaleza="<<nuevo->fortaleza<<" Rapidez="<<nuevo->rapidez<<"]"<<endl;
+    }
+    else{
+        cout<<"Heroe invocado: ID="<<id<<" ("<<nuevo->clase<<")"<<endl;
+    }
+}
+
+void crear_arma_personalizada(){//arma manual: nombre, tipo (1-5) e id del operativo que la recibe
+    int id;
+    cout<<"ID del operativo: ";
+    if(!leer_entero(id)){ cout<<"ID invalido"<<endl; return; }
+
+    Operativo* aux=Cabeza_lista_operativos;
+    while(aux!=nullptr && aux->ID_Clave!=id) aux=aux->siguiente_operativo;
+    if(aux==nullptr){ cout<<"id no encontrado"<<endl; return; }
+
+    string nombre;
+    cout<<"Nombre del arma (sin espacios): ";
+    cin>>nombre;
+
+    int tipo;
+    bool tipo_valido=false;
+    do{
+        cout<<"Tipo (1=Laser 2=EMP 3=Troyano 4=Disrupcion 5=Racimo): ";
+        if(leer_entero(tipo) && tipo>=1 && tipo<=5) tipo_valido=true;
+        else{
+            if(entrada_agotada()){ cout<<"Entrada agotada. Cancelando."<<endl; return; }
+            cout<<"Dato invalido, ingrese un numero entre 1 y 5"<<endl;
+        }
+    }while(!tipo_valido);
+
+    armas* nueva_arma=new armas();
+    nueva_arma->arma=nombre;
+    nueva_arma->tipo_arma=tipo;
+    nueva_arma->id_arma=tipo;
+    nueva_arma->siguiente_arma=nullptr;
+
+    if(aux->puntero_principio==nullptr){
+        aux->puntero_principio=nueva_arma;
+        aux->puntero_final=nueva_arma;
+    }
+    else{
+        aux->puntero_final->siguiente_arma=nueva_arma;
+        aux->puntero_final=nueva_arma;
+    }
+    cout<<"Arma \""<<nombre<<"\" agregada al operativo "<<id<<endl;
+}
+
+void crear_arma_desde_catalogo(){//arma tomada de armas (1).txt: usa su nombre y su Danno real
+    if(cantidad_datos_armas==0){ cout<<"No hay armas cargadas del catalogo"<<endl; return; }
+
+    int id;
+    cout<<"ID del operativo: ";
+    if(!leer_entero(id)){ cout<<"ID invalido"<<endl; return; }
+
+    Operativo* aux=Cabeza_lista_operativos;
+    while(aux!=nullptr && aux->ID_Clave!=id) aux=aux->siguiente_operativo;
+    if(aux==nullptr){ cout<<"id no encontrado"<<endl; return; }
+
+    mostrar_datos_equipo(datos_armas, cantidad_datos_armas);
+
+    int id_catalogo;
+    bool encontrado=false;
+    int indice=-1;
+    do{
+        cout<<"ID del arma del catalogo: ";
+        if(!leer_entero(id_catalogo)){
+            if(entrada_agotada()){ cout<<"Entrada agotada. Cancelando."<<endl; return; }
+            cout<<"Dato invalido"<<endl;
+            continue;
+        }
+        for(int i=0;i<cantidad_datos_armas;i++){
+            if(datos_armas[i].id==id_catalogo){ indice=i; encontrado=true; break; }
+        }
+        if(!encontrado) cout<<"Ese ID no esta en el catalogo"<<endl;
+    }while(!encontrado);
+
+    armas* nueva_arma=new armas();
+    nueva_arma->arma=datos_armas[indice].nombre;
+    nueva_arma->tipo_arma=0;//generico: usa danno_arma en vez del danno de la clase
+    nueva_arma->id_arma=0;
+    nueva_arma->danno_arma=datos_armas[indice].valor1;//valor1 del catalogo = Danno
+    nueva_arma->categoria=datos_armas[indice].categoria;
+    nueva_arma->municion=(datos_armas[indice].valor2>0)? datos_armas[indice].valor2 : -1;//valor2 = Municion ("-" = un solo uso)
+    nueva_arma->siguiente_arma=nullptr;
+
+    if(aux->puntero_principio==nullptr){
+        aux->puntero_principio=nueva_arma;
+        aux->puntero_final=nueva_arma;
+    }
+    else{
+        aux->puntero_final->siguiente_arma=nueva_arma;
+        aux->puntero_final=nueva_arma;
+    }
+
+    int peso=datos_armas[indice].valor3;//valor3 = Peso: reduce la Rapidez del operativo en ese porcentaje
+    if(peso>0){
+        aux->rapidez -= (aux->rapidez*peso)/100;
+        if(aux->rapidez<1) aux->rapidez=1;
+    }
+
+    cout<<"Arma del catalogo \""<<nueva_arma->arma<<"\" (Danno "<<nueva_arma->danno_arma<<", Categoria "<<nueva_arma->categoria;
+    if(nueva_arma->municion>0) cout<<", Municion "<<nueva_arma->municion;
+    cout<<") agregada al operativo "<<id<<". Rapidez actual: "<<aux->rapidez<<endl;
+}
+
+bool crear_operativo_personalizado(){//operativo manual: el usuario define todos sus datos; devuelve true si se creo
+    int id;
+    cout<<"ID del operativo: ";
+    if(!leer_entero(id)){ cout<<"ID invalido"<<endl; return false; }
+
+    Operativo* verifica=Cabeza_lista_operativos;
+    while(verifica!=nullptr){
+        if(verifica->ID_Clave==id){ cout<<"Ya existe un operativo con ese ID"<<endl; return false; }
+        verifica=verifica->siguiente_operativo;
+    }
+
+    int bando;
+    bool bando_valido=false;
+    do{
+        cout<<"Bando (1=NEON 2=OMEGA): ";
+        if(leer_entero(bando) && (bando==1 || bando==2)) bando_valido=true;
+        else{
+            if(entrada_agotada()){ cout<<"Entrada agotada. Cancelando."<<endl; return false; }
+            cout<<"Dato invalido, ingrese 1 o 2"<<endl;
+        }
+    }while(!bando_valido);
+
+    int hp;
+    cout<<"HP: ";
+    if(!leer_entero(hp)){ cout<<"HP invalido"<<endl; return false; }
+
+    int danno;
+    cout<<"Danno: ";
+    if(!leer_entero(danno)){ cout<<"Danno invalido"<<endl; return false; }
+
+    int clase_opcion;
+    bool clase_valida=false;
+    do{
+        cout<<"Clase (1=Hacker 2=Asesino 3=Tanque): ";
+        if(leer_entero(clase_opcion) && clase_opcion>=1 && clase_opcion<=3) clase_valida=true;
+        else{
+            if(entrada_agotada()){ cout<<"Entrada agotada. Cancelando."<<endl; return false; }
+            cout<<"Dato invalido, ingrese 1, 2 o 3"<<endl;
+        }
+    }while(!clase_valida);
+
+    string clase_texto;
+    if(clase_opcion==1) clase_texto="Espectro";
+    else if(clase_opcion==2) clase_texto="Ejecutor";
+    else clase_texto="Juggernaut";
+
+    int escudos;
+    bool escudos_validos=false;
+    do{
+        cout<<"Cantidad de escudos (0 a 5): ";
+        if(leer_entero(escudos) && escudos>=0 && escudos<=5) escudos_validos=true;
+        else{
+            if(entrada_agotada()){ cout<<"Entrada agotada. Cancelando."<<endl; return false; }
+            cout<<"Dato invalido, ingrese un numero entre 0 y 5"<<endl;
+        }
+    }while(!escudos_validos);
+
+    string tipo_escudo_texto="Ninguno";
+    if(escudos>0){
+        int tipo_opcion;
+        bool tipo_valido=false;
+        do{
+            cout<<"Tipo de escudo (1=Fisico 2=Anti-Plasma 3=Espejo): ";
+            if(leer_entero(tipo_opcion) && tipo_opcion>=1 && tipo_opcion<=3) tipo_valido=true;
+            else{
+                if(entrada_agotada()){ cout<<"Entrada agotada. Cancelando."<<endl; return false; }
+                cout<<"Dato invalido, ingrese 1, 2 o 3"<<endl;
+            }
+        }while(!tipo_valido);
+
+        if(tipo_opcion==1) tipo_escudo_texto="Fisico";
+        else if(tipo_opcion==2) tipo_escudo_texto="Anti-Plasma";
+        else tipo_escudo_texto="Espejo";
+    }
+
+    Operativo* nuevo=new Operativo();
+    nuevo->ID_Clave=id;
+    nuevo->Bando=bando;
+    nuevo->HP_Base=hp;
+    nuevo->danno=danno;
+    nuevo->clase=clase_texto;
+    nuevo->tipo_escudo=tipo_escudo_texto;
+    nuevo->numero_de_escudos=escudos;
+
+    insertar_operativos_a_lista(Cabeza_lista_operativos, nuevo);
+    insertar_en_arbol(nuevo);
+    crear_pila_escudos(nuevo);
+
+    cout<<"Operativo personalizado "<<id<<" creado con exito"<<endl;
+    return true;
 }
 
 void limpiarMemoria(){
@@ -1187,6 +1737,12 @@ void limpiarMemoria(){
             cantidad++;
         }
         Cabeza_lista_operativos=nullptr;
+
+        //el arbol solo apuntaba a los mismos Operativo, ya liberados arriba;
+        //ahora se liberan los nodos del arbol y se deja la raiz vacia
+        liberar_arbol(raiz_arbol);
+        raiz_arbol=nullptr;
+
         cout<<"Limpieza completada. "<<cantidad<<" operativos eliminados"<<endl;
 }//termina el trabajo de Julio Sequera
 
@@ -1196,15 +1752,32 @@ void crear_operativo_simulado(int id, int bando){//crea un operativo sin teclado
     nuevo->ID_Clave=id;
     nuevo->Bando=bando;
 
-    //clase segun el rango del ID
-    if(id<500){
-        nuevo->clase="Espectro"; nuevo->HP_Base=60; nuevo->danno=10; nuevo->tipo_escudo="Ninguno";
+    //personajes (1).txt: los de tipo "aliado" (traen Fortaleza) representan a NEON, los "enemigo" (traen Danno) a OMEGA
+    int candidatos[5]; int cantidad_candidatos=0;
+    for(int i=0;i<cantidad_datos_personajes;i++){
+        bool es_aliado=(datos_personajes[i].fortaleza!=-1);
+        if((bando==1 && es_aliado) || (bando==2 && !es_aliado)){ candidatos[cantidad_candidatos]=i; cantidad_candidatos++; }
     }
-    else if(id<=800){
-        nuevo->clase="Ejecutor"; nuevo->HP_Base=100; nuevo->danno=30; nuevo->tipo_escudo="Anti-Plasma";
+
+    if(cantidad_candidatos>0){
+        DatoUnidad* datos=&datos_personajes[candidatos[rand()%cantidad_candidatos]];
+        nuevo->HP_Base=datos->salud;
+        nuevo->fortaleza=(datos->fortaleza!=-1)? datos->fortaleza : 0;
+        nuevo->danno=(datos->danno!=-1)? datos->danno : 10;
+        nuevo->rapidez=(datos->rapidez!=-1)? datos->rapidez : nuevo->rapidez;
+        nuevo->clase=(bando==1)? "Juggernaut" : "Ejecutor";//flavor: no habilita Troyano, exclusivo de heroes
+        nuevo->tipo_escudo=(bando==1)? "Fisicos" : "Ninguno";
     }
-    else{
-        nuevo->clase="Juggernaut"; nuevo->HP_Base=150; nuevo->danno=15; nuevo->tipo_escudo="Fisicos";
+    else{//catalogo no disponible: se cae al comportamiento original por rango de ID
+        if(id<500){
+            nuevo->clase="Espectro"; nuevo->HP_Base=60; nuevo->danno=10; nuevo->tipo_escudo="Ninguno";
+        }
+        else if(id<=800){
+            nuevo->clase="Ejecutor"; nuevo->HP_Base=100; nuevo->danno=30; nuevo->tipo_escudo="Anti-Plasma";
+        }
+        else{
+            nuevo->clase="Juggernaut"; nuevo->HP_Base=150; nuevo->danno=15; nuevo->tipo_escudo="Fisicos";
+        }
     }
 
     insertar_operativos_a_lista(Cabeza_lista_operativos, nuevo);
@@ -1268,6 +1841,20 @@ void iniciar_simulacion(){//alterna turnos entre bando 1 (Neon) y bando 2 (Omega
         }
         cout<<" (Total inyectados: "<<total_inyectados<<")"<<endl;
 
+        //opcion de insertar un operativo personalizado este mismo turno
+        int quiere_personalizado;
+        cout<<"¿Insertar un operativo personalizado este turno? (1=Si 2=No): ";
+        if(!leer_entero(quiere_personalizado)){
+            if(entrada_agotada()){
+                cout<<"Entrada agotada. Terminando la simulacion."<<endl;
+                break;
+            }
+            quiere_personalizado=2;//dato invalido: se asume que no
+        }
+        if(quiere_personalizado==1){
+            if(crear_operativo_personalizado()) total_inyectados++;
+        }
+
         combate_automatico(raiz_arbol);
 
         //fin: un bando ya no tiene operativos (solo aplica si ambos ya tuvieron turno)
@@ -1284,26 +1871,32 @@ void iniciar_simulacion(){//alterna turnos entre bando 1 (Neon) y bando 2 (Omega
                 break;
             }
             if(!hay_neon || !hay_omega){
-                cout<<"\nFIN: un bando fue aniquilado. Gana "<<(hay_neon?"NEON":"OMEGA")<<endl;
+                cout<<"\nAniquilacion total por "<<(hay_neon?"NEON":"OMEGA")<<endl;
                 break;
             }
         }
 
         //fin: la raiz tiene un solo bando 3 turnos seguidos
-        int bando_raiz=raiz_arbol->ocupantes[0]->Bando;
-        bool raiz_un_bando=true;
-        for(int i=0;i<raiz_arbol->cantidad_ocupantes;i++){
-            if(raiz_arbol->ocupantes[i]->Bando!=bando_raiz){ raiz_un_bando=false; break; }
+        //si la raiz quedo hueca (0 ocupantes) tras una fusion, no se puede leer ocupantes[0]: se resetea el contador
+        if(raiz_arbol->cantidad_ocupantes==0){
+            turnos_raiz_un_bando=0;
         }
-        turnos_raiz_un_bando = raiz_un_bando? turnos_raiz_un_bando+1 : 0;
-        if(turnos_raiz_un_bando>=3){
-            cout<<"\nFIN: la raiz tuvo un solo bando durante 3 turnos seguidos. Gana "<<(bando_raiz==1?"NEON":"OMEGA")<<endl;
-            break;
+        else{
+            int bando_raiz=raiz_arbol->ocupantes[0]->Bando;
+            bool raiz_un_bando=true;
+            for(int i=0;i<raiz_arbol->cantidad_ocupantes;i++){
+                if(raiz_arbol->ocupantes[i]->Bando!=bando_raiz){ raiz_un_bando=false; break; }
+            }
+            turnos_raiz_un_bando = raiz_un_bando? turnos_raiz_un_bando+1 : 0;
+            if(turnos_raiz_un_bando>=3){
+                cout<<"\n¡"<<(bando_raiz==1?"NEON":"OMEGA")<<" ha hackeado Yggdrasil desde la Raiz!"<<endl;
+                break;
+            }
         }
 
-        //fin: limite de turnos alcanzado
-        if(contador_turnos>=60){
-            cout<<"\nFIN: limite de 60 turnos alcanzado."<<endl;
+        //fin: limite de 60 operativos inyectados en total
+        if(total_inyectados>=60){
+            cout<<"\nFIN: limite de 60 operativos inyectados alcanzado."<<endl;
             fin_por_limite=true;
             break;
         }
@@ -1313,7 +1906,7 @@ void iniciar_simulacion(){//alterna turnos entre bando 1 (Neon) y bando 2 (Omega
 
     //estado final: arbol completo y sobrevivientes por bando
     cout<<"\n=== ESTADO FINAL DEL ARBOL ==="<<endl;
-    if(raiz_arbol==nullptr) cout<<"Arbol vacio"<<endl;
+    if(raiz_arbol==nullptr || (raiz_arbol->cantidad_ocupantes==0 && raiz_arbol->hijos[0]==nullptr)) cout<<"Arbol vacio"<<endl;
     else imprimir_arbol(raiz_arbol,0);
 
     int sobrevivientes_neon=0, sobrevivientes_omega=0;
@@ -1324,10 +1917,23 @@ void iniciar_simulacion(){//alterna turnos entre bando 1 (Neon) y bando 2 (Omega
     if(fin_por_limite){
         if(sobrevivientes_neon>sobrevivientes_omega) cout<<"Gana NEON"<<endl;
         else if(sobrevivientes_omega>sobrevivientes_neon) cout<<"Gana OMEGA"<<endl;
-        else cout<<"Empate"<<endl;
+        else{
+            //empate: gana quien posea la unidad de mayor ID en la raiz
+            cout<<"Empate en cantidad. Desempate por mayor ID en la raiz: ";
+            if(raiz_arbol==nullptr || raiz_arbol->cantidad_ocupantes==0){
+                cout<<"no hay raiz, empate total"<<endl;
+            }
+            else{
+                Operativo* mayor=raiz_arbol->ocupantes[0];
+                for(int i=1;i<raiz_arbol->cantidad_ocupantes;i++){
+                    if(raiz_arbol->ocupantes[i]->ID_Clave>mayor->ID_Clave) mayor=raiz_arbol->ocupantes[i];
+                }
+                cout<<"Gana "<<(mayor->Bando==1?"NEON":"OMEGA")<<" (ID="<<mayor->ID_Clave<<")"<<endl;
+            }
+        }
     }
 }
-//empieza el trabajo de Jesus Manucci
+ 
 void mostrarMenu(){
 cout<<"\n#################################\n"; 
 cout<<" -------OPERACION YGGDRASIL------- ";
@@ -1347,7 +1953,11 @@ cout<<"12. Invocar Heroe"<<endl;
 cout<<"13. Ver Personajes Disponibles"<<endl;
 cout<<"14. Ver Armas Disponibles"<<endl;
 cout<<"15. Ver Escudos Disponibles"<<endl;
-cout<<"16. Limpiar Memoria y Salir"<<endl;
+cout<<"16. Crear Arma Personalizada"<<endl;
+cout<<"17. Crear Operativo Personalizado"<<endl;
+cout<<"18. Crear Arma desde Catalogo"<<endl;
+cout<<"19. Equipar Escudo desde Catalogo"<<endl;
+cout<<"20. Limpiar Memoria y Salir"<<endl;
 cout<<"\n#################################\n";
 cout<<"Selecciona una opcion: ";
 
@@ -1355,9 +1965,12 @@ cout<<"Selecciona una opcion: ";
 
 
 int main(){
-        srand(time(NULL));
+    SetConsoleOutputCP(CP_UTF8);//consola en UTF-8, para que tildes/enies del catalogo se vean bien
+    SetConsoleCP(CP_UTF8);
+    srand(time(NULL));
     int opcion, id_buscado;
 
+    //los 4 .txt deben estar en la misma carpeta desde donde se ejecuta el programa
     cargar_archivo_unidades("heroes (1).txt", datos_heroes, cantidad_datos_heroes);
     cargar_archivo_unidades("personajes (1).txt", datos_personajes, cantidad_datos_personajes);
     cargar_archivo_equipo("armas (1).txt", datos_armas, cantidad_datos_armas);
@@ -1369,6 +1982,11 @@ int main(){
     system("cls");
     mostrarMenu();
     if(!leer_entero(opcion)){
+        if(entrada_agotada()){
+            cout<<"Entrada agotada. Cerrando el programa."<<endl;
+            limpiarMemoria();
+            break;
+        }
         cout<<"Opcion invalida\n";
         system("pause");
         continue;
@@ -1414,7 +2032,7 @@ int main(){
         break;
 
         case 9:
-        if(raiz_arbol==nullptr) cout<<"Arbol vacio"<<endl;
+        if(raiz_arbol==nullptr || (raiz_arbol->cantidad_ocupantes==0 && raiz_arbol->hijos[0]==nullptr)) cout<<"Arbol vacio"<<endl;
         else imprimir_arbol(raiz_arbol,0);
         break;
 
@@ -1453,6 +2071,22 @@ int main(){
         break;
 
         case 16:
+        crear_arma_personalizada();
+        break;
+
+        case 17:
+        crear_operativo_personalizado();
+        break;
+
+        case 18:
+        crear_arma_desde_catalogo();
+        break;
+
+        case 19:
+        agregar_escudo_desde_catalogo();
+        break;
+
+        case 20:
         limpiarMemoria();
         cout<<"Saliendo de YGGDRASIL "<<endl;
         break;
@@ -1462,12 +2096,12 @@ int main(){
 
 
     }
-    if(opcion!=16){
+    if(opcion!=20){
         cout<<"\n";
         system("pause");
     }
 
-    }while(opcion!=16);
+    }while(opcion!=20);
 
     delete[] datos_heroes;
     delete[] datos_personajes;
@@ -1475,4 +2109,4 @@ int main(){
     delete[] datos_escudos;
 
     return 0;
-}//termina el trabajo de Jesus Manucci
+} 
