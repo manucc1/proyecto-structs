@@ -3,7 +3,6 @@
 //librerias
 #include <iostream>
 #include <string>
-#include <cstdlib>
 #include <ctime>
 #include <cstdlib>
 #include <fstream>
@@ -1366,6 +1365,7 @@ void agregar_escudo_desde_catalogo(){//escudo tomado de escudos (1).txt: usa su 
     Operativo* aux=Cabeza_lista_operativos;
     while(aux!=nullptr && aux->ID_Clave!=id) aux=aux->siguiente_operativo;
     if(aux==nullptr){ cout<<"id no encontrado"<<endl; return; }
+    if(aux->clase=="Espectro"){ cout<<"Error los espectros no pueden equipar escudos"<<endl; return; }
 
     mostrar_datos_equipo(datos_escudos, cantidad_datos_escudos);
 
@@ -1753,7 +1753,9 @@ void crear_operativo_simulado(int id, int bando){//crea un operativo sin teclado
     nuevo->Bando=bando;
 
     //personajes (1).txt: los de tipo "aliado" (traen Fortaleza) representan a NEON, los "enemigo" (traen Danno) a OMEGA
-    int candidatos[5]; int cantidad_candidatos=0;
+    //tamano dinamico: el catalogo podria traer mas o menos de 5 personajes
+    int* candidatos=new int[cantidad_datos_personajes>0? cantidad_datos_personajes : 1];
+    int cantidad_candidatos=0;
     for(int i=0;i<cantidad_datos_personajes;i++){
         bool es_aliado=(datos_personajes[i].fortaleza!=-1);
         if((bando==1 && es_aliado) || (bando==2 && !es_aliado)){ candidatos[cantidad_candidatos]=i; cantidad_candidatos++; }
@@ -1779,6 +1781,7 @@ void crear_operativo_simulado(int id, int bando){//crea un operativo sin teclado
             nuevo->clase="Juggernaut"; nuevo->HP_Base=150; nuevo->danno=15; nuevo->tipo_escudo="Fisicos";
         }
     }
+    delete[] candidatos;
 
     insertar_operativos_a_lista(Cabeza_lista_operativos, nuevo);
     insertar_en_arbol(nuevo);
